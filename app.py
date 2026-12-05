@@ -27,7 +27,7 @@ LOGIN_USERS = {
     "123": "Ci um",
 }
 
-ADMIN_USERS = {"Lian"}  # Hanya akun ini yang bisa reset semua chat tanpa konfirmasi
+ADMIN_USERS = {"Rosyid"}  # Hanya akun ini yang bisa reset semua chat tanpa konfirmasi
 
 ONLINE_TIMEOUT_SEC = 180
 SESSION_IDLE_TIMEOUT_SEC = 3600  # Otomatis logout setelah 1 jam tidak buka/aktif
