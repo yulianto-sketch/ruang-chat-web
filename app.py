@@ -1,5 +1,6 @@
 import base64
 import json
+import mimetypes
 import time
 import urllib.error
 import urllib.parse
@@ -18,6 +19,10 @@ LOGIN_USERS = {
 }
 
 ONLINE_TIMEOUT_SEC = 180
+AUTO_REFRESH_SEC = 2
+MESSAGE_TTL_SEC = 10 * 3600  # Auto delete setelah 10 jam berlalu
+MAX_PHOTO_BYTES = 1_500_000  # ~1.5 MB agar payload JSON tetap ringan
+
 DEFAULT_DB = {
     "online_users": {},
     "messages": [],
@@ -119,11 +124,38 @@ def save_db(db: dict, sha: str | None, commit_message: str) -> bool:
     if status in (200, 201):
         return True
 
-    # Fallback ke memori agar aplikasi tetap jalan jika commit GitHub gagal
     store = get_memory_store()
     store["online_users"] = json.loads(json.dumps(clean_db["online_users"]))
     store["messages"] = json.loads(json.dumps(clean_db["messages"]))
     return True
+
+
+def purge_expired_messages(db: dict, now: int | None = None) -> tuple[list[dict], bool]:
+    current_ts = now if now is not None else int(time.time())
+    raw_msgs = db.get("messages", [])
+    if not isinstance(raw_msgs, list):
+        db["messages"] = []
+        return [], False
+
+    kept = []
+    removed = False
+    for msg in raw_msgs:
+        if not isinstance(msg, dict):
+            removed = True
+            continue
+        ts = msg.get("timestamp", 0)
+        try:
+            ts_int = int(ts)
+        except (TypeError, ValueError):
+            ts_int = 0
+
+        if ts_int > 0 and (current_ts - ts_int) >= MESSAGE_TTL_SEC:
+            removed = True
+        else:
+            kept.append(msg)
+
+    db["messages"] = kept
+    return kept, removed
 
 
 def get_active_users(db: dict) -> list[str]:
@@ -138,6 +170,22 @@ def get_active_users(db: dict) -> list[str]:
             if now - last_seen <= ONLINE_TIMEOUT_SEC:
                 active.append(info.get("user", uname))
     return sorted(set(active))
+
+
+def encode_uploaded_photo(uploaded_file) -> tuple[str | None, str | None]:
+    raw_bytes = uploaded_file.getvalue()
+    if not raw_bytes:
+        return None, "File foto kosong."
+    if len(raw_bytes) > MAX_PHOTO_BYTES:
+        return None, "Ukuran foto terlalu besar (maksimal 1,5 MB)."
+
+    mime_type = uploaded_file.type
+    if not mime_type:
+        guessed, _ = mimetypes.guess_type(uploaded_file.name)
+        mime_type = guessed or "image/jpeg"
+
+    b64_data = base64.b64encode(raw_bytes).decode("utf-8")
+    return f"data:{mime_type};base64,{b64_data}", None
 
 
 # --- Session State ---
@@ -163,6 +211,7 @@ if not st.session_state.user:
         elif kode_input in LOGIN_USERS:
             nama_user = LOGIN_USERS[kode_input]
             db, sha = load_db()
+            purge_expired_messages(db)
             db.setdefault("online_users", {})[nama_user] = {
                 "user": nama_user,
                 "last_seen": int(time.time()),
@@ -179,14 +228,13 @@ if not st.session_state.user:
 current_user = st.session_state.user
 db, sha = load_db()
 
+now_ts = int(time.time())
 db.setdefault("online_users", {})[current_user] = {
     "user": current_user,
-    "last_seen": int(time.time()),
+    "last_seen": now_ts,
 }
 
-messages = db.get("messages", [])
-if not isinstance(messages, list):
-    messages = []
+messages, expired_deleted = purge_expired_messages(db, now=now_ts)
 
 read_updated = False
 for msg in messages:
@@ -199,17 +247,20 @@ for msg in messages:
             msg["read_by"] = read_by
             read_updated = True
 
-if read_updated:
-    save_db(db, sha, f"read by {current_user}")
+if expired_deleted or read_updated:
+    reason = "auto-delete >10h" if expired_deleted and not read_updated else f"read by {current_user}"
+    save_db(db, sha, reason)
     db, sha = load_db()
-    messages = db.get("messages", [])
+    messages, _ = purge_expired_messages(db)
 
 col_title, col_logout = st.columns([4, 1])
 with col_title:
     st.subheader(f"💬 Ruang Chat — {current_user}")
+    st.caption("Pesan otomatis terhapus setelah 10 jam.")
 with col_logout:
     if st.button("Keluar"):
         db_now, sha_now = load_db()
+        purge_expired_messages(db_now)
         db_now.get("online_users", {}).pop(current_user, None)
         save_db(db_now, sha_now, f"logout: {current_user}")
         st.session_state.user = None
@@ -229,21 +280,22 @@ with col_ref:
     if st.button("🔄 Refresh"):
         st.rerun()
 with col_auto:
-    auto_refresh = st.checkbox("Auto-refresh tiap 8 detik", value=False)
+    auto_refresh = st.checkbox(f"Auto-refresh tiap {AUTO_REFRESH_SEC} detik", value=True)
 
 st.divider()
 
-# --- 3. Daftar Pesan & Tanda Sudah Terbaca ---
+# --- 3. Daftar Pesan, Foto & Tanda Sudah Terbaca ---
 chat_box = st.container(height=360)
 with chat_box:
     if not messages:
-        st.caption("Belum ada pesan. Kirim pesan pertama di bawah.")
+        st.caption("Belum ada pesan. Kirim pesan atau foto pertama di bawah.")
     else:
         for msg in messages:
             if not isinstance(msg, dict):
                 continue
             sender = msg.get("sender", "?")
             text = msg.get("text", "")
+            photo_data = msg.get("photo", "")
             ts = msg.get("timestamp", 0)
             jam = time.strftime("%H:%M", time.localtime(ts)) if ts else ""
             read_by = msg.get("read_by", [])
@@ -256,13 +308,16 @@ with chat_box:
                     f"**{sender}** <span style='color:gray;font-size:0.8em;'>{jam}</span>",
                     unsafe_allow_html=True,
                 )
-                st.write(text)
+                if text:
+                    st.write(text)
+                if photo_data:
+                    st.image(photo_data, use_container_width=True)
                 if others_read:
                     st.caption(f"✓✓ Sudah terbaca oleh: {', '.join(others_read)}")
                 elif sender == current_user:
                     st.caption("✓ Terkirim")
 
-# --- 4. Emoji Sederhana + Kotak Chat + Send ---
+# --- 4. Emoji Sederhana + Upload Foto + Kotak Chat + Send ---
 emojis = ["👍", "😂", "❤️", "🔥", "🙏", "😎", "😅", "🎉"]
 emoji_cols = st.columns(len(emojis))
 for idx, em in enumerate(emojis):
@@ -274,34 +329,51 @@ with st.form("send_chat_form", clear_on_submit=True):
     pesan_baru = st.text_area(
         "Tulis pesan",
         value=st.session_state.draft_text,
-        height=75,
+        height=70,
         placeholder="Ketik pesan di sini...",
+        label_visibility="collapsed",
+    )
+    foto_baru = st.file_uploader(
+        "Kirim foto (JPG, PNG, WEBP)",
+        type=["jpg", "jpeg", "png", "webp"],
         label_visibility="collapsed",
     )
     kirim = st.form_submit_button("Send", use_container_width=True)
 
 if kirim:
     isi = pesan_baru.strip()
-    if isi:
+    photo_uri = None
+    photo_err = None
+
+    if foto_baru is not None:
+        photo_uri, photo_err = encode_uploaded_photo(foto_baru)
+
+    if photo_err:
+        st.error(photo_err)
+    elif isi or photo_uri:
         db_latest, sha_latest = load_db()
+        send_ts = int(time.time())
+        purge_expired_messages(db_latest, now=send_ts)
         db_latest.setdefault("online_users", {})[current_user] = {
             "user": current_user,
-            "last_seen": int(time.time()),
+            "last_seen": send_ts,
         }
         msgs_latest = db_latest.setdefault("messages", [])
-        msgs_latest.append(
-            {
-                "id": str(uuid.uuid4())[:8],
-                "sender": current_user,
-                "text": isi,
-                "timestamp": int(time.time()),
-                "read_by": [current_user],
-            }
-        )
+        new_msg = {
+            "id": str(uuid.uuid4())[:8],
+            "sender": current_user,
+            "text": isi,
+            "timestamp": send_ts,
+            "read_by": [current_user],
+        }
+        if photo_uri:
+            new_msg["photo"] = photo_uri
+
+        msgs_latest.append(new_msg)
         if save_db(db_latest, sha_latest, f"chat from {current_user}"):
             st.session_state.draft_text = ""
             st.rerun()
 
 if auto_refresh:
-    time.sleep(8)
+    time.sleep(AUTO_REFRESH_SEC)
     st.rerun()
