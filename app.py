@@ -7,6 +7,7 @@ import urllib.parse
 import urllib.request
 import uuid
 import streamlit as st
+import streamlit.components.v1 as components
 
 st.set_page_config(page_title="Ruang Chat Teman", page_icon="💬", layout="centered")
 
@@ -21,6 +22,7 @@ LOGIN_USERS = {
 ONLINE_TIMEOUT_SEC = 180
 AUTO_REFRESH_SEC = 2
 MESSAGE_TTL_SEC = 10 * 3600  # Auto delete setelah 10 jam berlalu
+MAX_VISIBLE_CHATS = 10  # Hanya tampilkan 10 chat terakhir di kotak tampilan
 MAX_PHOTO_BYTES = 1_500_000  # ~1.5 MB agar payload JSON tetap ringan
 
 DEFAULT_DB = {
@@ -188,6 +190,34 @@ def encode_uploaded_photo(uploaded_file) -> tuple[str | None, str | None]:
     return f"data:{mime_type};base64,{b64_data}", None
 
 
+def scroll_chat_to_bottom(trigger_key: str):
+    components.html(
+        f"""
+        <script>
+        <!-- trigger: {trigger_key} -->
+        (function() {{
+            const parentDoc = window.parent.document;
+            function scrollDown() {{
+                const anchor = parentDoc.getElementById("chat-bottom-anchor");
+                if (anchor) {{
+                    anchor.scrollIntoView({{ behavior: "smooth", block: "end" }});
+                }}
+                const containers = parentDoc.querySelectorAll('[data-testid="stVerticalBlockBorderWrapper"]');
+                containers.forEach((el) => {{
+                    if (el.querySelector("#chat-bottom-anchor")) {{
+                        el.scrollTop = el.scrollHeight;
+                    }}
+                }});
+            }}
+            setTimeout(scrollDown, 80);
+            setTimeout(scrollDown, 260);
+        }})();
+        </script>
+        """,
+        height=0,
+    )
+
+
 # --- Session State ---
 if "user" not in st.session_state:
     st.session_state.user = None
@@ -256,7 +286,7 @@ if expired_deleted or read_updated:
 col_title, col_logout = st.columns([4, 1])
 with col_title:
     st.subheader(f"💬 Ruang Chat — {current_user}")
-    st.caption("Pesan otomatis terhapus setelah 10 jam.")
+    st.caption(f"Menampilkan {MAX_VISIBLE_CHATS} chat terakhir • Auto-delete 10 jam")
 with col_logout:
     if st.button("Keluar"):
         db_now, sha_now = load_db()
@@ -284,13 +314,17 @@ with col_auto:
 
 st.divider()
 
-# --- 3. Daftar Pesan, Foto & Tanda Sudah Terbaca ---
+# --- 3. Daftar 10 Pesan Terakhir, Foto & Tanda Sudah Terbaca ---
+visible_messages = messages[-MAX_VISIBLE_CHATS:]
+last_msg_id = visible_messages[-1].get("id", "") if visible_messages else "empty"
+scroll_sig = f"{len(visible_messages)}-{last_msg_id}"
+
 chat_box = st.container(height=360)
 with chat_box:
-    if not messages:
+    if not visible_messages:
         st.caption("Belum ada pesan. Kirim pesan atau foto pertama di bawah.")
     else:
-        for msg in messages:
+        for msg in visible_messages:
             if not isinstance(msg, dict):
                 continue
             sender = msg.get("sender", "?")
@@ -317,7 +351,11 @@ with chat_box:
                 elif sender == current_user:
                     st.caption("✓ Terkirim")
 
-# --- 4. Emoji Sederhana + Upload Foto + Kotak Chat + Send ---
+    st.markdown('<div id="chat-bottom-anchor"></div>', unsafe_allow_html=True)
+
+scroll_chat_to_bottom(scroll_sig)
+
+# --- 4. Emoji Sederhana + Upload Foto + Kotak Pengetikan (Enter = Send) ---
 emojis = ["👍", "😂", "❤️", "🔥", "🙏", "😎", "😅", "🎉"]
 emoji_cols = st.columns(len(emojis))
 for idx, em in enumerate(emojis):
@@ -326,11 +364,10 @@ for idx, em in enumerate(emojis):
         st.rerun()
 
 with st.form("send_chat_form", clear_on_submit=True):
-    pesan_baru = st.text_area(
+    pesan_baru = st.text_input(
         "Tulis pesan",
         value=st.session_state.draft_text,
-        height=70,
-        placeholder="Ketik pesan di sini...",
+        placeholder="Ketik pesan lalu tekan Enter atau Send...",
         label_visibility="collapsed",
     )
     foto_baru = st.file_uploader(
