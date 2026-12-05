@@ -1,4 +1,5 @@
 import base64
+from datetime import datetime, timedelta, timezone
 import io
 import json
 import mimetypes
@@ -29,6 +30,8 @@ LOGIN_USERS = {
 
 ALLOWED_USERS = set(LOGIN_USERS.values())
 ADMIN_USERS = {"Rosyid"}
+
+WIB = timezone(timedelta(hours=7))
 
 ONLINE_TIMEOUT_SEC = 180
 SESSION_IDLE_TIMEOUT_SEC = 3600
@@ -129,6 +132,15 @@ st.markdown(
     """,
     unsafe_allow_html=True,
 )
+
+
+def format_wib_time(ts) -> str:
+    if not ts:
+        return ""
+    try:
+        return datetime.fromtimestamp(int(ts), tz=WIB).strftime("%H:%M")
+    except (TypeError, ValueError, OSError):
+        return ""
 
 
 @st.cache_resource
@@ -568,7 +580,7 @@ if sanitized_now or expired_deleted or read_updated:
 col_title, col_logout = st.columns([4, 1])
 with col_title:
     st.markdown(f"**💬 Ruang Chat — {current_user}**")
-    st.caption(f"Max {MAX_VISIBLE_CHATS} chat • Auto-hapus 6 jam • Auto-logout 1 jam")
+    st.caption(f"Max {MAX_VISIBLE_CHATS} chat • Auto-hapus 6 jam • Auto-logout 1 jam • WIB")
 with col_logout:
     if st.button("Keluar", key="btn_logout"):
         perform_logout(current_user)
@@ -626,7 +638,7 @@ with chat_box:
             photo_mode = msg.get("photo_mode", "")
             is_edited = bool(msg.get("edited", False))
             ts = msg.get("timestamp", 0)
-            jam = time.strftime("%H:%M", time.localtime(ts)) if ts else ""
+            jam = format_wib_time(ts)
             read_by = msg.get("read_by", [])
             if not isinstance(read_by, list):
                 read_by = []
@@ -648,7 +660,7 @@ with chat_box:
                     st.markdown(
                         f"""
                         <div class="{card_cls}">
-                            <div class="wa-meta"><b>{sender}</b> • {jam}{mode_tag}{edited_tag}</div>
+                            <div class="wa-meta"><b>{sender}</b> • {jam} WIB{mode_tag}{edited_tag}</div>
                             {f'<div class="wa-text">{text}</div>' if text else ''}
                             {status_html}
                         </div>
@@ -689,7 +701,7 @@ with chat_box:
                 st.markdown(
                     f"""
                     <div class="{card_cls}">
-                        <div class="wa-meta"><b>{sender}</b> • {jam}{mode_tag}{edited_tag}</div>
+                        <div class="wa-meta"><b>{sender}</b> • {jam} WIB{mode_tag}{edited_tag}</div>
                         {f'<div class="wa-text">{text}</div>' if text else ''}
                         {status_html}
                     </div>
