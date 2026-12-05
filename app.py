@@ -142,23 +142,38 @@ st.markdown(
         background-color: rgba(255, 193, 7, 0.22);
         margin-bottom: 6px;
     }
-    /* Baris tombol emoji tetap ke samping di HP maupun desktop */
-    div[data-testid="stHorizontalBlock"]:has(button[key^="emoji_"]) {
+    #emoji-bar-marker {
+        display: none;
+    }
+    div[data-testid="stElementContainer"]:has(#emoji-bar-marker) + div[data-testid="stElementContainer"] > div[data-testid="stHorizontalBlock"] {
         display: flex !important;
         flex-direction: row !important;
         flex-wrap: nowrap !important;
+        align-items: center !important;
+        justify-content: flex-start !important;
+        gap: 5px !important;
         overflow-x: auto !important;
-        gap: 6px !important;
-        -webkit-overflow-scrolling: touch;
-        scrollbar-width: none;
+        overflow-y: hidden !important;
+        padding: 2px 0 6px 0 !important;
+        -webkit-overflow-scrolling: touch !important;
+        scrollbar-width: none !important;
     }
-    div[data-testid="stHorizontalBlock"]:has(button[key^="emoji_"])::-webkit-scrollbar {
-        display: none;
+    div[data-testid="stElementContainer"]:has(#emoji-bar-marker) + div[data-testid="stElementContainer"] > div[data-testid="stHorizontalBlock"]::-webkit-scrollbar {
+        display: none !important;
     }
-    div[data-testid="stHorizontalBlock"]:has(button[key^="emoji_"]) > div[data-testid="stColumn"] {
+    div[data-testid="stElementContainer"]:has(#emoji-bar-marker) + div[data-testid="stElementContainer"] > div[data-testid="stHorizontalBlock"] > div[data-testid="stColumn"] {
         flex: 0 0 auto !important;
-        min-width: 38px !important;
         width: auto !important;
+        min-width: 36px !important;
+        max-width: none !important;
+    }
+    div[data-testid="stElementContainer"]:has(#emoji-bar-marker) + div[data-testid="stElementContainer"] > div[data-testid="stHorizontalBlock"] > div[data-testid="stColumn"] button {
+        width: 36px !important;
+        min-width: 36px !important;
+        height: 32px !important;
+        padding: 0 !important;
+        font-size: 15px !important;
+        line-height: 1 !important;
     }
     div[data-testid="stCaptionContainer"] p {
         font-size: 11px !important;
@@ -802,8 +817,9 @@ with chat_box:
 
 scroll_chat_to_bottom(scroll_sig)
 
-# --- 4. Baris Emoji Ke Samping + Kotak Kirim ---
+# --- 4. Baris Emoji Datar Ke Samping di HP ---
 emojis = ["👍", "😂", "❤️", "🔥", "🙏", "😎", "😅", "🎉"]
+st.markdown('<span id="emoji-bar-marker"></span>', unsafe_allow_html=True)
 emoji_cols = st.columns(len(emojis))
 for idx, em in enumerate(emojis):
     if emoji_cols[idx].button(em, key=f"emoji_{idx}"):
