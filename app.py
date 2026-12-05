@@ -142,39 +142,6 @@ st.markdown(
         background-color: rgba(255, 193, 7, 0.22);
         margin-bottom: 6px;
     }
-    #emoji-bar-marker {
-        display: none;
-    }
-    div[data-testid="stElementContainer"]:has(#emoji-bar-marker) + div[data-testid="stElementContainer"] > div[data-testid="stHorizontalBlock"] {
-        display: flex !important;
-        flex-direction: row !important;
-        flex-wrap: nowrap !important;
-        align-items: center !important;
-        justify-content: flex-start !important;
-        gap: 5px !important;
-        overflow-x: auto !important;
-        overflow-y: hidden !important;
-        padding: 2px 0 6px 0 !important;
-        -webkit-overflow-scrolling: touch !important;
-        scrollbar-width: none !important;
-    }
-    div[data-testid="stElementContainer"]:has(#emoji-bar-marker) + div[data-testid="stElementContainer"] > div[data-testid="stHorizontalBlock"]::-webkit-scrollbar {
-        display: none !important;
-    }
-    div[data-testid="stElementContainer"]:has(#emoji-bar-marker) + div[data-testid="stElementContainer"] > div[data-testid="stHorizontalBlock"] > div[data-testid="stColumn"] {
-        flex: 0 0 auto !important;
-        width: auto !important;
-        min-width: 36px !important;
-        max-width: none !important;
-    }
-    div[data-testid="stElementContainer"]:has(#emoji-bar-marker) + div[data-testid="stElementContainer"] > div[data-testid="stHorizontalBlock"] > div[data-testid="stColumn"] button {
-        width: 36px !important;
-        min-width: 36px !important;
-        height: 32px !important;
-        padding: 0 !important;
-        font-size: 15px !important;
-        line-height: 1 !important;
-    }
     div[data-testid="stCaptionContainer"] p {
         font-size: 11px !important;
     }
@@ -507,7 +474,6 @@ def perform_logout(username: str | None, reason_msg: str | None = None):
         save_db(db_now, sha_now, f"logout: {username}")
     st.session_state.user = None
     st.session_state.login_code = None
-    st.session_state.draft_text = ""
     st.session_state.menu_msg_id = None
     st.session_state.editing_msg_id = None
     st.session_state.last_activity = 0
@@ -519,8 +485,6 @@ if "user" not in st.session_state:
     st.session_state.user = None
 if "login_code" not in st.session_state:
     st.session_state.login_code = None
-if "draft_text" not in st.session_state:
-    st.session_state.draft_text = ""
 if "uploader_key" not in st.session_state:
     st.session_state.uploader_key = 0
 if "menu_msg_id" not in st.session_state:
@@ -817,22 +781,12 @@ with chat_box:
 
 scroll_chat_to_bottom(scroll_sig)
 
-# --- 4. Baris Emoji Datar Ke Samping di HP ---
-emojis = ["👍", "😂", "❤️", "🔥", "🙏", "😎", "😅", "🎉"]
-st.markdown('<span id="emoji-bar-marker"></span>', unsafe_allow_html=True)
-emoji_cols = st.columns(len(emojis))
-for idx, em in enumerate(emojis):
-    if emoji_cols[idx].button(em, key=f"emoji_{idx}"):
-        st.session_state.draft_text = (st.session_state.draft_text + " " + em).strip()
-        st.session_state.last_activity = int(time.time())
-        st.rerun()
-
+# --- 4. Kotak Kirim ---
 uploader_widget_key = f"uploader_foto_baru_{st.session_state.uploader_key}"
 
 with st.form("send_chat_form", clear_on_submit=True):
     pesan_baru = st.text_input(
         "Tulis pesan",
-        value=st.session_state.draft_text,
         placeholder="Ketik pesan lalu tekan Enter...",
         label_visibility="collapsed",
         key="input_pesan_baru",
@@ -852,9 +806,8 @@ with st.form("send_chat_form", clear_on_submit=True):
     )
     kirim = st.form_submit_button("Kirim", use_container_width=True)
 
-has_draft_or_file = bool(st.session_state.draft_text.strip()) or (foto_baru is not None)
+has_draft_or_file = (foto_baru is not None)
 if st.button("✖ Batal", key="btn_cancel_draft", use_container_width=True):
-    st.session_state.draft_text = ""
     st.session_state.uploader_key += 1
     st.session_state.last_activity = int(time.time())
     st.rerun()
@@ -892,7 +845,6 @@ if kirim:
 
         msgs_latest.append(new_msg)
         if save_db(db_latest, sha_latest, f"chat from {current_user}"):
-            st.session_state.draft_text = ""
             st.session_state.uploader_key += 1
             st.session_state.last_activity = send_ts
             st.session_state.last_seen_msg_id = new_id
