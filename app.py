@@ -578,7 +578,7 @@ if sanitized_now or expired_deleted or read_updated:
 col_title, col_logout = st.columns([4, 1])
 with col_title:
     st.markdown(f"**💬 Ruang Chat — {current_user}**")
-    st.caption(f"Max {MAX_VISIBLE_CHATS} chat • Auto-hapus 40 jam • Auto-logout 1 jam")
+    st.caption(f"Max {MAX_VISIBLE_CHATS} chat • Auto-hapus 6 jam • Auto-logout 1 jam")
 with col_logout:
     if st.button("Keluar", key="btn_logout"):
         perform_logout(current_user)
