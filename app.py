@@ -24,25 +24,25 @@ st.set_page_config(page_title="Ruang Chat Teman", page_icon="💬", layout="cent
 # ==========================================
 LOGIN_USERS = {
     "321": "Rosyid",
-    "123": "Ci um",
+    "123": "Ci Um",
 }
 
-ADMIN_USERS = {"Rosyid"}  # Hanya akun ini yang bisa reset semua chat tanpa konfirmasi
+ALLOWED_USERS = set(LOGIN_USERS.values())
+ADMIN_USERS = {"Rosyid"}
 
 ONLINE_TIMEOUT_SEC = 180
-SESSION_IDLE_TIMEOUT_SEC = 3600  # Otomatis logout setelah 1 jam tidak buka/aktif
+SESSION_IDLE_TIMEOUT_SEC = 3600
 AUTO_REFRESH_SEC = 5
-MESSAGE_TTL_SEC = 10 * 3600  # Auto delete setelah 10 jam berlalu
-MAX_VISIBLE_CHATS = 10  # Hanya tampilkan 10 chat terakhir di kotak tampilan
-MAX_COMPRESSED_BYTES = 1_500_000  # ~1.5 MB batas aman setelah kompresi
-MAX_HD_BYTES = 3_500_000  # ~3.5 MB batas ukuran mode HD
+MESSAGE_TTL_SEC = 10 * 3600
+MAX_VISIBLE_CHATS = 10
+MAX_COMPRESSED_BYTES = 1_500_000
+MAX_HD_BYTES = 3_500_000
 
 DEFAULT_DB = {
     "online_users": {},
     "messages": [],
 }
 
-# Opsional: aktif otomatis jika GITHUB_REPO & GITHUB_TOKEN diisi di Streamlit Secrets
 try:
     GITHUB_REPO = st.secrets.get("GITHUB_REPO", "").strip()
     GITHUB_TOKEN = st.secrets.get("GITHUB_TOKEN", "").strip()
@@ -56,7 +56,6 @@ except Exception:
 
 USE_GITHUB_DB = bool(GITHUB_REPO and GITHUB_TOKEN)
 
-# Gaya tulisan kecil & proporsional ala WA biasa
 st.markdown(
     """
     <style>
@@ -121,6 +120,51 @@ def get_memory_store() -> dict:
     }
 
 
+def sanitize_db_users(db: dict) -> bool:
+    changed = False
+
+    online = db.get("online_users")
+    if not isinstance(online, dict):
+        db["online_users"] = {}
+        changed = True
+    else:
+        filtered_online = {}
+        for uname, info in online.items():
+            resolved_name = info.get("user", uname) if isinstance(info, dict) else uname
+            if uname in ALLOWED_USERS and resolved_name in ALLOWED_USERS:
+                filtered_online[uname] = info
+            else:
+                changed = True
+        if changed:
+            db["online_users"] = filtered_online
+
+    msgs = db.get("messages")
+    if not isinstance(msgs, list):
+        db["messages"] = []
+        changed = True
+    else:
+        filtered_msgs = []
+        for msg in msgs:
+            if not isinstance(msg, dict):
+                changed = True
+                continue
+            sender = msg.get("sender")
+            if sender not in ALLOWED_USERS:
+                changed = True
+                continue
+            read_by = msg.get("read_by", [])
+            if isinstance(read_by, list):
+                clean_readers = [r for r in read_by if r in ALLOWED_USERS]
+                if len(clean_readers) != len(read_by):
+                    msg["read_by"] = clean_readers
+                    changed = True
+            filtered_msgs.append(msg)
+        if changed:
+            db["messages"] = filtered_msgs
+
+    return changed
+
+
 def gh_request(url: str, method: str = "GET", payload: dict | None = None):
     headers = {
         "Accept": "application/vnd.github+json",
@@ -145,7 +189,9 @@ def gh_request(url: str, method: str = "GET", payload: dict | None = None):
 def load_db() -> tuple[dict, str | None]:
     if not USE_GITHUB_DB:
         store = get_memory_store()
-        return json.loads(json.dumps(store)), None
+        db = json.loads(json.dumps(store))
+        sanitize_db_users(db)
+        return db, None
 
     encoded_path = urllib.parse.quote(DATA_PATH)
     url = f"https://api.github.com/repos/{GITHUB_REPO}/contents/{encoded_path}?ref={urllib.parse.quote(GITHUB_BRANCH)}"
@@ -159,12 +205,14 @@ def load_db() -> tuple[dict, str | None]:
             db = {}
         db.setdefault("online_users", {})
         db.setdefault("messages", [])
+        sanitize_db_users(db)
         return db, res.get("sha")
 
     return json.loads(json.dumps(DEFAULT_DB)), None
 
 
 def save_db(db: dict, sha: str | None, commit_message: str) -> bool:
+    sanitize_db_users(db)
     clean_db = {
         "online_users": db.get("online_users", {}) if isinstance(db.get("online_users"), dict) else {},
         "messages": db.get("messages", []) if isinstance(db.get("messages"), list) else [],
@@ -237,8 +285,9 @@ def get_active_users(db: dict) -> list[str]:
     for uname, info in online.items():
         if isinstance(info, dict):
             last_seen = info.get("last_seen", 0)
-            if now - last_seen <= ONLINE_TIMEOUT_SEC:
-                active.append(info.get("user", uname))
+            resolved_name = info.get("user", uname)
+            if resolved_name in ALLOWED_USERS and (now - last_seen <= ONLINE_TIMEOUT_SEC):
+                active.append(resolved_name)
     return sorted(set(active))
 
 
@@ -364,7 +413,7 @@ def trigger_browser_notification(title: str, body: str, trigger_id: str):
     )
 
 
-def perform_logout(username: str, reason_msg: str | None = None):
+def perform_logout(username: str | None, reason_msg: str | None = None):
     if username:
         db_now, sha_now = load_db()
         purge_expired_messages(db_now)
@@ -378,7 +427,6 @@ def perform_logout(username: str, reason_msg: str | None = None):
     st.session_state.new_msg_banner = reason_msg
 
 
-# --- Session State ---
 if "user" not in st.session_state:
     st.session_state.user = None
 if "login_code" not in st.session_state:
@@ -392,7 +440,11 @@ if "last_seen_msg_id" not in st.session_state:
 if "new_msg_banner" not in st.session_state:
     st.session_state.new_msg_banner = None
 
-# Cek otomatis logout jika sudah 1 jam tidak buka/aktif
+if st.session_state.user and st.session_state.user not in ALLOWED_USERS:
+    old_user = st.session_state.user
+    perform_logout(old_user, None)
+    st.rerun()
+
 if st.session_state.user:
     now_check = int(time.time())
     last_act = st.session_state.get("last_activity", now_check)
@@ -401,15 +453,14 @@ if st.session_state.user:
         perform_logout(expired_user, "Sesi berakhir otomatis setelah 1 jam tidak aktif.")
         st.rerun()
 
-# --- 1. Halaman Login Kode Buatan Sendiri ---
 if not st.session_state.user:
     st.markdown("### 🔐 Login Ruang Chat")
     if st.session_state.new_msg_banner:
         st.caption(st.session_state.new_msg_banner)
     st.caption("Masukkan kode login Anda untuk masuk.")
 
-    with st.form("login_form"):
-        kode_input = st.text_input("Kode Login", type="password", placeholder="Contoh: 321 atau 123").strip()
+    with st.form("login_form", clear_on_submit=False):
+        kode_input = st.text_input("Kode Login", type="password", placeholder="Masukkan kode login...").strip()
         masuk = st.form_submit_button("Masuk", use_container_width=True)
 
     if masuk:
@@ -438,13 +489,13 @@ if not st.session_state.user:
             st.error("Kode login salah.")
     st.stop()
 
-# --- 2. Ruang Chat Utama ---
 current_user = st.session_state.user
 is_admin = current_user in ADMIN_USERS
 now_ts = int(time.time())
 st.session_state.last_activity = now_ts
 
 db, sha = load_db()
+sanitized_now = sanitize_db_users(db)
 db.setdefault("online_users", {})[current_user] = {
     "user": current_user,
     "last_seen": now_ts,
@@ -452,7 +503,6 @@ db.setdefault("online_users", {})[current_user] = {
 
 messages, expired_deleted = purge_expired_messages(db, now=now_ts)
 
-# Deteksi pesan baru dari pengguna lain untuk notifikasi HP / laptop
 newest_msg = messages[-1] if messages and isinstance(messages[-1], dict) else None
 newest_id = newest_msg.get("id") if newest_msg else None
 prev_seen_id = st.session_state.get("last_seen_msg_id")
@@ -482,8 +532,8 @@ for msg in messages:
             msg["read_by"] = read_by
             read_updated = True
 
-if expired_deleted or read_updated:
-    reason = "auto-delete >10h" if expired_deleted and not read_updated else f"read by {current_user}"
+if sanitized_now or expired_deleted or read_updated:
+    reason = "sanitize users" if sanitized_now else ("auto-delete >10h" if expired_deleted else f"read by {current_user}")
     save_db(db, sha, reason)
     db, sha = load_db()
     messages, _ = purge_expired_messages(db)
@@ -493,7 +543,7 @@ with col_title:
     st.markdown(f"**💬 Ruang Chat — {current_user}**")
     st.caption(f"Max {MAX_VISIBLE_CHATS} chat • Auto-hapus 10 jam • Auto-logout 1 jam")
 with col_logout:
-    if st.button("Keluar"):
+    if st.button("Keluar", key="btn_logout"):
         perform_logout(current_user)
         st.rerun()
 
@@ -503,7 +553,6 @@ if st.session_state.new_msg_banner:
         unsafe_allow_html=True,
     )
 
-# Deteksi siapa saja yang masuk / aktif
 active_users = get_active_users(db)
 if active_users:
     st.caption("🟢 Aktif: " + ", ".join(active_users))
@@ -512,14 +561,14 @@ else:
 
 col_ref, col_auto, col_reset = st.columns([1, 2, 1.4])
 with col_ref:
-    if st.button("🔄 Refresh"):
+    if st.button("🔄 Refresh", key="btn_refresh"):
         st.session_state.new_msg_banner = None
         st.rerun()
 with col_auto:
-    auto_refresh = st.checkbox(f"Auto-refresh {AUTO_REFRESH_SEC}s", value=True)
+    auto_refresh = st.checkbox(f"Auto-refresh {AUTO_REFRESH_SEC}s", value=True, key="chk_auto_refresh")
 with col_reset:
     if is_admin:
-        if st.button("🗑️ Reset Chat", use_container_width=True):
+        if st.button("🗑️ Reset Chat", use_container_width=True, key="btn_reset_chat"):
             db_reset, sha_reset = load_db()
             db_reset["messages"] = []
             save_db(db_reset, sha_reset, f"reset all chat by {current_user}")
@@ -529,7 +578,6 @@ with col_reset:
 
 st.divider()
 
-# --- 3. Daftar 10 Pesan Terakhir, Foto & Tanda Sudah Terbaca ---
 visible_messages = messages[-MAX_VISIBLE_CHATS:]
 last_msg_id = visible_messages[-1].get("id", "") if visible_messages else "empty"
 scroll_sig = f"{len(visible_messages)}-{last_msg_id}"
@@ -579,7 +627,6 @@ with chat_box:
 
 scroll_chat_to_bottom(scroll_sig)
 
-# --- 4. Emoji Sederhana + Upload Foto (Kompres / HD) + Kotak Pengetikan (Enter = Send) ---
 emojis = ["👍", "😂", "❤️", "🔥", "🙏", "😎", "😅", "🎉"]
 emoji_cols = st.columns(len(emojis))
 for idx, em in enumerate(emojis):
@@ -594,17 +641,20 @@ with st.form("send_chat_form", clear_on_submit=True):
         value=st.session_state.draft_text,
         placeholder="Ketik pesan lalu tekan Enter atau Send...",
         label_visibility="collapsed",
+        key="input_pesan_baru",
     )
     foto_baru = st.file_uploader(
         "Kirim foto (JPG, PNG, WEBP)",
         type=["jpg", "jpeg", "png", "webp"],
         label_visibility="collapsed",
+        key="uploader_foto_baru",
     )
     kualitas_foto = st.radio(
         "Kualitas foto",
         options=["Kompres", "HD"],
         horizontal=True,
         index=0,
+        key="radio_kualitas_foto",
     )
     kirim = st.form_submit_button("Send", use_container_width=True)
 
