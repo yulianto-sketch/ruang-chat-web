@@ -12,14 +12,17 @@ import streamlit.components.v1 as components
 st.set_page_config(page_title="Ruang Chat Teman", page_icon="💬", layout="centered")
 
 # ==========================================
-# ATUR KODE LOGIN & NAMA PENGGUNA DI SINI
+# ATUR KODE LOGIN, NAMA PENGGUNA & ADMIN
 # ==========================================
 LOGIN_USERS = {
     "321": "Lian",
     "123": "Tamara",
 }
 
+ADMIN_USERS = {"Lian"}  # Hanya akun ini yang bisa reset semua chat tanpa konfirmasi
+
 ONLINE_TIMEOUT_SEC = 180
+SESSION_IDLE_TIMEOUT_SEC = 3600  # Otomatis logout setelah 1 jam tidak buka/aktif
 AUTO_REFRESH_SEC = 2
 MESSAGE_TTL_SEC = 10 * 3600  # Auto delete setelah 10 jam berlalu
 MAX_VISIBLE_CHATS = 10  # Hanya tampilkan 10 chat terakhir di kotak tampilan
@@ -43,6 +46,62 @@ except Exception:
     DATA_PATH = "data/db.json"
 
 USE_GITHUB_DB = bool(GITHUB_REPO and GITHUB_TOKEN)
+
+# Gaya tulisan kecil & proporsional ala WA biasa
+st.markdown(
+    """
+    <style>
+    .block-container {
+        padding-top: 1rem;
+        padding-bottom: 1.5rem;
+        max-width: 680px;
+    }
+    html, body, [class*="css"] {
+        font-size: 13px;
+    }
+    .wa-msg-card {
+        padding: 6px 10px;
+        margin-bottom: 6px;
+        border-radius: 8px;
+        background-color: rgba(128, 128, 128, 0.12);
+        font-size: 13px;
+        line-height: 1.38;
+    }
+    .wa-msg-mine {
+        background-color: rgba(37, 211, 102, 0.16);
+    }
+    .wa-meta {
+        font-size: 11px;
+        opacity: 0.75;
+        margin-bottom: 2px;
+    }
+    .wa-text {
+        font-size: 13.5px;
+        word-wrap: break-word;
+    }
+    .wa-status {
+        font-size: 10.5px;
+        opacity: 0.75;
+        margin-top: 3px;
+    }
+    .wa-new-alert {
+        font-size: 12px;
+        padding: 5px 9px;
+        border-radius: 6px;
+        background-color: rgba(255, 193, 7, 0.22);
+        margin-bottom: 6px;
+    }
+    div[data-testid="stCaptionContainer"] p {
+        font-size: 11px !important;
+    }
+    button[kind="secondary"], button[kind="primary"] {
+        font-size: 12px !important;
+        padding: 0.25rem 0.55rem !important;
+    }
+    </style>
+    """,
+    unsafe_allow_html=True,
+)
 
 
 @st.cache_resource
@@ -218,6 +277,65 @@ def scroll_chat_to_bottom(trigger_key: str):
     )
 
 
+def trigger_browser_notification(title: str, body: str, trigger_id: str):
+    safe_title = json.dumps(title)
+    safe_body = json.dumps(body)
+    components.html(
+        f"""
+        <script>
+        <!-- notif: {trigger_id} -->
+        (function() {{
+            const t = {safe_title};
+            const b = {safe_body};
+            try {{
+                if ("Notification" in window) {{
+                    if (Notification.permission === "granted") {{
+                        new Notification(t, {{ body: b }});
+                    }} else if (Notification.permission !== "denied") {{
+                        Notification.requestPermission().then(function(perm) {{
+                            if (perm === "granted") {{
+                                new Notification(t, {{ body: b }});
+                            }}
+                        }});
+                    }}
+                }}
+            }} catch (e) {{}}
+            try {{
+                const AudioCtx = window.AudioContext || window.webkitAudioContext;
+                if (AudioCtx) {{
+                    const ctx = new AudioCtx();
+                    const osc = ctx.createOscillator();
+                    const gain = ctx.createGain();
+                    osc.type = "sine";
+                    osc.frequency.value = 780;
+                    gain.gain.value = 0.04;
+                    osc.connect(gain);
+                    gain.connect(ctx.destination);
+                    osc.start();
+                    osc.stop(ctx.currentTime + 0.12);
+                }}
+            }} catch (e) {{}}
+        }})();
+        </script>
+        """,
+        height=0,
+    )
+
+
+def perform_logout(username: str, reason_msg: str | None = None):
+    if username:
+        db_now, sha_now = load_db()
+        purge_expired_messages(db_now)
+        db_now.get("online_users", {}).pop(username, None)
+        save_db(db_now, sha_now, f"logout: {username}")
+    st.session_state.user = None
+    st.session_state.login_code = None
+    st.session_state.draft_text = ""
+    st.session_state.last_activity = 0
+    st.session_state.last_seen_msg_id = None
+    st.session_state.new_msg_banner = reason_msg
+
+
 # --- Session State ---
 if "user" not in st.session_state:
     st.session_state.user = None
@@ -225,10 +343,27 @@ if "login_code" not in st.session_state:
     st.session_state.login_code = None
 if "draft_text" not in st.session_state:
     st.session_state.draft_text = ""
+if "last_activity" not in st.session_state:
+    st.session_state.last_activity = 0
+if "last_seen_msg_id" not in st.session_state:
+    st.session_state.last_seen_msg_id = None
+if "new_msg_banner" not in st.session_state:
+    st.session_state.new_msg_banner = None
+
+# Cek otomatis logout jika sudah 1 jam tidak buka/aktif
+if st.session_state.user:
+    now_check = int(time.time())
+    last_act = st.session_state.get("last_activity", now_check)
+    if (now_check - last_act) >= SESSION_IDLE_TIMEOUT_SEC:
+        expired_user = st.session_state.user
+        perform_logout(expired_user, "Sesi berakhir otomatis setelah 1 jam tidak aktif.")
+        st.rerun()
 
 # --- 1. Halaman Login Kode Buatan Sendiri ---
 if not st.session_state.user:
-    st.title("🔐 Login Ruang Chat")
+    st.markdown("### 🔐 Login Ruang Chat")
+    if st.session_state.new_msg_banner:
+        st.caption(st.session_state.new_msg_banner)
     st.caption("Masukkan kode login Anda untuk masuk.")
 
     with st.form("login_form"):
@@ -240,15 +375,22 @@ if not st.session_state.user:
             st.error("Kode login tidak boleh kosong.")
         elif kode_input in LOGIN_USERS:
             nama_user = LOGIN_USERS[kode_input]
+            now_login = int(time.time())
             db, sha = load_db()
-            purge_expired_messages(db)
+            purge_expired_messages(db, now=now_login)
             db.setdefault("online_users", {})[nama_user] = {
                 "user": nama_user,
-                "last_seen": int(time.time()),
+                "last_seen": now_login,
             }
+            msgs_init = db.get("messages", [])
+            last_id = msgs_init[-1].get("id") if msgs_init and isinstance(msgs_init[-1], dict) else None
+
             save_db(db, sha, f"login: {nama_user}")
             st.session_state.user = nama_user
             st.session_state.login_code = kode_input
+            st.session_state.last_activity = now_login
+            st.session_state.last_seen_msg_id = last_id
+            st.session_state.new_msg_banner = None
             st.rerun()
         else:
             st.error("Kode login salah.")
@@ -256,15 +398,36 @@ if not st.session_state.user:
 
 # --- 2. Ruang Chat Utama ---
 current_user = st.session_state.user
-db, sha = load_db()
-
+is_admin = current_user in ADMIN_USERS
 now_ts = int(time.time())
+st.session_state.last_activity = now_ts
+
+db, sha = load_db()
 db.setdefault("online_users", {})[current_user] = {
     "user": current_user,
     "last_seen": now_ts,
 }
 
 messages, expired_deleted = purge_expired_messages(db, now=now_ts)
+
+# Deteksi pesan baru dari pengguna lain untuk notifikasi HP / laptop
+newest_msg = messages[-1] if messages and isinstance(messages[-1], dict) else None
+newest_id = newest_msg.get("id") if newest_msg else None
+prev_seen_id = st.session_state.get("last_seen_msg_id")
+
+if newest_id and newest_id != prev_seen_id:
+    sender_baru = newest_msg.get("sender", "Teman")
+    teks_baru = newest_msg.get("text", "") or ("[Foto]" if newest_msg.get("photo") else "Pesan baru")
+    st.session_state.last_seen_msg_id = newest_id
+    if sender_baru != current_user:
+        st.session_state.new_msg_banner = f"🔔 Pesan baru dari {sender_baru}: {teks_baru[:60]}"
+        trigger_browser_notification(
+            f"Pesan baru dari {sender_baru}",
+            teks_baru[:100],
+            f"{newest_id}-{now_ts}",
+        )
+elif not newest_id:
+    st.session_state.last_seen_msg_id = None
 
 read_updated = False
 for msg in messages:
@@ -285,32 +448,42 @@ if expired_deleted or read_updated:
 
 col_title, col_logout = st.columns([4, 1])
 with col_title:
-    st.subheader(f"💬 Ruang Chat — {current_user}")
-    st.caption(f"Menampilkan {MAX_VISIBLE_CHATS} chat terakhir • Auto-delete 10 jam")
+    st.markdown(f"**💬 Ruang Chat — {current_user}**")
+    st.caption(f"Max {MAX_VISIBLE_CHATS} chat • Auto-hapus 10 jam • Auto-logout 1 jam")
 with col_logout:
     if st.button("Keluar"):
-        db_now, sha_now = load_db()
-        purge_expired_messages(db_now)
-        db_now.get("online_users", {}).pop(current_user, None)
-        save_db(db_now, sha_now, f"logout: {current_user}")
-        st.session_state.user = None
-        st.session_state.login_code = None
-        st.session_state.draft_text = ""
+        perform_logout(current_user)
         st.rerun()
+
+if st.session_state.new_msg_banner:
+    st.markdown(
+        f'<div class="wa-new-alert">{st.session_state.new_msg_banner}</div>',
+        unsafe_allow_html=True,
+    )
 
 # Deteksi siapa saja yang masuk / aktif
 active_users = get_active_users(db)
 if active_users:
-    st.info("🟢 **Sedang masuk:** " + ", ".join(active_users))
+    st.caption("🟢 Aktif: " + ", ".join(active_users))
 else:
-    st.caption("Belum ada pengguna lain yang terdeteksi masuk.")
+    st.caption("Belum ada pengguna aktif.")
 
-col_ref, col_auto = st.columns([1, 2])
+col_ref, col_auto, col_reset = st.columns([1, 2, 1.4])
 with col_ref:
     if st.button("🔄 Refresh"):
+        st.session_state.new_msg_banner = None
         st.rerun()
 with col_auto:
-    auto_refresh = st.checkbox(f"Auto-refresh tiap {AUTO_REFRESH_SEC} detik", value=True)
+    auto_refresh = st.checkbox(f"Auto-refresh {AUTO_REFRESH_SEC}s", value=True)
+with col_reset:
+    if is_admin:
+        if st.button("🗑️ Reset Chat", use_container_width=True):
+            db_reset, sha_reset = load_db()
+            db_reset["messages"] = []
+            save_db(db_reset, sha_reset, f"reset all chat by {current_user}")
+            st.session_state.last_seen_msg_id = None
+            st.session_state.new_msg_banner = None
+            st.rerun()
 
 st.divider()
 
@@ -336,20 +509,27 @@ with chat_box:
             if not isinstance(read_by, list):
                 read_by = []
             others_read = [r for r in read_by if r != sender]
+            is_mine = sender == current_user
 
-            with st.chat_message("user" if sender == current_user else "assistant"):
-                st.markdown(
-                    f"**{sender}** <span style='color:gray;font-size:0.8em;'>{jam}</span>",
-                    unsafe_allow_html=True,
-                )
-                if text:
-                    st.write(text)
-                if photo_data:
-                    st.image(photo_data, use_container_width=True)
-                if others_read:
-                    st.caption(f"✓✓ Sudah terbaca oleh: {', '.join(others_read)}")
-                elif sender == current_user:
-                    st.caption("✓ Terkirim")
+            card_cls = "wa-msg-card wa-msg-mine" if is_mine else "wa-msg-card"
+            status_html = ""
+            if others_read:
+                status_html = f'<div class="wa-status">✓✓ Dibaca: {", ".join(others_read)}</div>'
+            elif is_mine:
+                status_html = '<div class="wa-status">✓ Terkirim</div>'
+
+            st.markdown(
+                f"""
+                <div class="{card_cls}">
+                    <div class="wa-meta"><b>{sender}</b> • {jam}</div>
+                    {f'<div class="wa-text">{text}</div>' if text else ''}
+                    {status_html}
+                </div>
+                """,
+                unsafe_allow_html=True,
+            )
+            if photo_data:
+                st.image(photo_data, use_container_width=True)
 
     st.markdown('<div id="chat-bottom-anchor"></div>', unsafe_allow_html=True)
 
@@ -361,6 +541,7 @@ emoji_cols = st.columns(len(emojis))
 for idx, em in enumerate(emojis):
     if emoji_cols[idx].button(em, key=f"emoji_{em}"):
         st.session_state.draft_text = (st.session_state.draft_text + " " + em).strip()
+        st.session_state.last_activity = int(time.time())
         st.rerun()
 
 with st.form("send_chat_form", clear_on_submit=True):
@@ -396,8 +577,9 @@ if kirim:
             "last_seen": send_ts,
         }
         msgs_latest = db_latest.setdefault("messages", [])
+        new_id = str(uuid.uuid4())[:8]
         new_msg = {
-            "id": str(uuid.uuid4())[:8],
+            "id": new_id,
             "sender": current_user,
             "text": isi,
             "timestamp": send_ts,
@@ -409,6 +591,9 @@ if kirim:
         msgs_latest.append(new_msg)
         if save_db(db_latest, sha_latest, f"chat from {current_user}"):
             st.session_state.draft_text = ""
+            st.session_state.last_activity = send_ts
+            st.session_state.last_seen_msg_id = new_id
+            st.session_state.new_msg_banner = None
             st.rerun()
 
 if auto_refresh:
