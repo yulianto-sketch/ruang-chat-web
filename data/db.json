@@ -1,1 +1,15 @@
 
+{
+  "invite_codes": {
+    "KODE-BUDI-01": {
+      "owner": "Budi",
+      "active": true
+    },
+    "KODE-ANDI-02": {
+      "owner": "Andi",
+      "active": true
+    }
+  },
+  "online_users": {},
+  "messages": []
+}
