@@ -33,8 +33,8 @@ ADMIN_USERS = {"Rosyid"}
 ONLINE_TIMEOUT_SEC = 180
 SESSION_IDLE_TIMEOUT_SEC = 3600
 AUTO_REFRESH_SEC = 5
-MESSAGE_TTL_SEC = 40 * 3600
-MAX_VISIBLE_CHATS = 40
+MESSAGE_TTL_SEC = 6 * 3600
+MAX_VISIBLE_CHATS = 20
 MAX_COMPRESSED_BYTES = 1_500_000
 MAX_HD_BYTES = 3_500_000
 
@@ -99,37 +99,23 @@ st.markdown(
         background-color: rgba(255, 193, 7, 0.22);
         margin-bottom: 6px;
     }
-    .emoji-row-wrap {
-        display: flex;
-        flex-direction: row;
-        flex-wrap: nowrap;
-        gap: 6px;
-        overflow-x: auto;
-        padding: 4px 0 6px 0;
+    /* Paksa baris tombol emoji tetap ke samping di HP maupun desktop */
+    div[data-testid="stHorizontalBlock"]:has(button[key^="emoji_"]) {
+        display: flex !important;
+        flex-direction: row !important;
+        flex-wrap: nowrap !important;
+        overflow-x: auto !important;
+        gap: 6px !important;
         -webkit-overflow-scrolling: touch;
         scrollbar-width: none;
     }
-    .emoji-row-wrap::-webkit-scrollbar {
+    div[data-testid="stHorizontalBlock"]:has(button[key^="emoji_"])::-webkit-scrollbar {
         display: none;
     }
-    .emoji-chip {
-        flex: 0 0 auto;
-        display: inline-flex;
-        align-items: center;
-        justify-content: center;
-        min-width: 36px;
-        height: 32px;
-        padding: 0 8px;
-        border-radius: 8px;
-        border: 1px solid rgba(128, 128, 128, 0.3);
-        background: rgba(128, 128, 128, 0.12);
-        font-size: 16px;
-        line-height: 1;
-        text-decoration: none;
-        cursor: pointer;
-    }
-    .emoji-chip:hover {
-        background: rgba(37, 211, 102, 0.2);
+    div[data-testid="stHorizontalBlock"]:has(button[key^="emoji_"]) > div[data-testid="stColumn"] {
+        flex: 0 0 auto !important;
+        min-width: 38px !important;
+        width: auto !important;
     }
     div[data-testid="stCaptionContainer"] p {
         font-size: 11px !important;
@@ -574,7 +560,7 @@ for msg in messages:
             read_updated = True
 
 if sanitized_now or expired_deleted or read_updated:
-    reason = "sanitize users" if sanitized_now else ("auto-delete >40h" if expired_deleted else f"read by {current_user}")
+    reason = "sanitize users" if sanitized_now else ("auto-delete >6h" if expired_deleted else f"read by {current_user}")
     save_db(db, sha, reason)
     db, sha = load_db()
     messages, _ = purge_expired_messages(db)
@@ -582,7 +568,7 @@ if sanitized_now or expired_deleted or read_updated:
 col_title, col_logout = st.columns([4, 1])
 with col_title:
     st.markdown(f"**💬 Ruang Chat — {current_user}**")
-    st.caption(f"Max {MAX_VISIBLE_CHATS} chat • Auto-hapus 40 jam • Auto-logout 1 jam")
+    st.caption(f"Max {MAX_VISIBLE_CHATS} chat • Auto-hapus 6 jam • Auto-logout 1 jam")
 with col_logout:
     if st.button("Keluar", key="btn_logout"):
         perform_logout(current_user)
@@ -753,18 +739,14 @@ with chat_box:
 
 scroll_chat_to_bottom(scroll_sig)
 
+# Tombol emoji ke samping tanpa navigasi URL agar tidak pernah logout sendiri
 emojis = ["👍", "😂", "❤️", "🔥", "🙏", "😎", "😅", "🎉"]
-clicked_emoji = st.query_params.get("em")
-if clicked_emoji in emojis:
-    st.session_state.draft_text = (st.session_state.draft_text + " " + clicked_emoji).strip()
-    st.session_state.last_activity = int(time.time())
-    st.query_params.clear()
-    st.rerun()
-
-emoji_links_html = "".join(
-    [f'<a class="emoji-chip" href="?em={urllib.parse.quote(em)}" target="_self">{em}</a>' for em in emojis]
-)
-st.markdown(f'<div class="emoji-row-wrap">{emoji_links_html}</div>', unsafe_allow_html=True)
+emoji_cols = st.columns(len(emojis))
+for idx, em in enumerate(emojis):
+    if emoji_cols[idx].button(em, key=f"emoji_{idx}"):
+        st.session_state.draft_text = (st.session_state.draft_text + " " + em).strip()
+        st.session_state.last_activity = int(time.time())
+        st.rerun()
 
 uploader_widget_key = f"uploader_foto_baru_{st.session_state.uploader_key}"
 
