@@ -29,7 +29,7 @@ LOGIN_USERS = {
 }
 
 ALLOWED_USERS = set(LOGIN_USERS.values())
-ADMIN_USERS = {"Rosyid"}
+ADMIN_USERS = {"Rosyid", "Ci Um"}  # Keduanya bisa reset chat
 
 WIB = timezone(timedelta(hours=7))
 
@@ -137,9 +137,10 @@ st.markdown(
     }
     .wa-new-alert {
         font-size: 12px;
-        padding: 5px 9px;
+        padding: 6px 10px;
         border-radius: 8px;
-        background-color: rgba(255, 193, 7, 0.22);
+        background-color: rgba(255, 193, 7, 0.24);
+        border: 1px solid rgba(255, 193, 7, 0.45);
         margin-bottom: 6px;
     }
     div[data-testid="stCaptionContainer"] p {
@@ -421,42 +422,53 @@ def scroll_chat_to_bottom(trigger_key: str):
     )
 
 
-def trigger_browser_notification(title: str, body: str, trigger_id: str):
+def trigger_incoming_alert(title: str, body: str, trigger_id: str, has_unread: bool):
     safe_title = json.dumps(title)
     safe_body = json.dumps(body)
+    unread_flag = "true" if has_unread else "false"
     components.html(
         f"""
         <script>
-        <!-- notif: {trigger_id} -->
+        <!-- alert: {trigger_id} -->
         (function() {{
             const t = {safe_title};
             const b = {safe_body};
+            const hasUnread = {unread_flag};
+
+            try {{
+                const topWin = window.top || window.parent;
+                if (topWin && topWin.document) {{
+                    topWin.document.title = hasUnread ? ("🔔 " + t + " | Ruang Chat") : "💬 Ruang Chat";
+                }}
+            }} catch (e) {{}}
+
             try {{
                 if ("Notification" in window) {{
                     if (Notification.permission === "granted") {{
-                        new Notification(t, {{ body: b }});
+                        new Notification(t, {{ body: b, tag: "ruang-chat-msg", renotify: true }});
                     }} else if (Notification.permission !== "denied") {{
                         Notification.requestPermission().then(function(perm) {{
                             if (perm === "granted") {{
-                                new Notification(t, {{ body: b }});
+                                new Notification(t, {{ body: b, tag: "ruang-chat-msg", renotify: true }});
                             }}
                         }});
                     }}
                 }}
             }} catch (e) {{}}
+
             try {{
                 const AudioCtx = window.AudioContext || window.webkitAudioContext;
                 if (AudioCtx) {{
                     const ctx = new AudioCtx();
                     const osc = ctx.createOscillator();
                     const gain = ctx.createGain();
-                    osc.type = "sine";
-                    osc.frequency.value = 780;
-                    gain.gain.value = 0.04;
+                    osc.type = "triangle";
+                    osc.frequency.value = 840;
+                    gain.gain.value = 0.06;
                     osc.connect(gain);
                     gain.connect(ctx.destination);
                     osc.start();
-                    osc.stop(ctx.currentTime + 0.12);
+                    osc.stop(ctx.currentTime + 0.16);
                 }}
             }} catch (e) {{}}
         }})();
@@ -550,7 +562,7 @@ if not st.session_state.user:
 
 # --- 2. Ruang Chat ---
 current_user = st.session_state.user
-is_admin = current_user in ADMIN_USERS
+can_reset_chat = current_user in ADMIN_USERS
 now_ts = int(time.time())
 st.session_state.last_activity = now_ts
 
@@ -572,14 +584,16 @@ if newest_id and newest_id != prev_seen_id:
     teks_baru = newest_msg.get("text", "") or ("[Foto]" if newest_msg.get("photo") else "Pesan baru")
     st.session_state.last_seen_msg_id = newest_id
     if sender_baru != current_user:
-        st.session_state.new_msg_banner = f"🔔 {sender_baru}: {teks_baru[:60]}"
-        trigger_browser_notification(
-            f"Pesan baru dari {sender_baru}",
-            teks_baru[:100],
+        st.session_state.new_msg_banner = f"🔔 Chat baru dari {sender_baru}: {teks_baru[:70]}"
+        trigger_incoming_alert(
+            f"Chat dari {sender_baru}",
+            teks_baru[:120],
             f"{newest_id}-{now_ts}",
+            has_unread=True,
         )
 elif not newest_id:
     st.session_state.last_seen_msg_id = None
+    trigger_incoming_alert("Ruang Chat", "", f"clean-{now_ts}", has_unread=False)
 
 read_updated = False
 for msg in messages:
@@ -625,16 +639,17 @@ if st.session_state.new_msg_banner:
         unsafe_allow_html=True,
     )
 
-ctrl1, ctrl2, ctrl3 = st.columns([1.2, 2.2, 1.5])
+ctrl1, ctrl2, ctrl3 = st.columns([1.2, 2.2, 1.6])
 with ctrl1:
     if st.button("🔄 Segar", key="btn_refresh", use_container_width=True):
         st.session_state.new_msg_banner = None
+        trigger_incoming_alert("Ruang Chat", "", f"seen-{now_ts}", has_unread=False)
         st.rerun()
 with ctrl2:
     auto_refresh = st.checkbox(f"Auto {AUTO_REFRESH_SEC}s", value=True, key="chk_auto_refresh")
 with ctrl3:
-    if is_admin:
-        if st.button("🗑️ Bersihkan", key="btn_reset_chat", use_container_width=True):
+    if can_reset_chat:
+        if st.button("🗑️ Reset Chat", key="btn_reset_chat", use_container_width=True):
             db_reset, sha_reset = load_db()
             db_reset["messages"] = []
             save_db(db_reset, sha_reset, f"reset all chat by {current_user}")
@@ -642,6 +657,7 @@ with ctrl3:
             st.session_state.editing_msg_id = None
             st.session_state.last_seen_msg_id = None
             st.session_state.new_msg_banner = None
+            trigger_incoming_alert("Ruang Chat", "", f"reset-{now_ts}", has_unread=False)
             st.rerun()
 
 # --- 3. Daftar Chat Ala Bubble WA ---
