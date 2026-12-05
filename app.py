@@ -1,4 +1,5 @@
 import base64
+import io
 import json
 import mimetypes
 import time
@@ -9,24 +10,32 @@ import uuid
 import streamlit as st
 import streamlit.components.v1 as components
 
+try:
+    from PIL import Image
+    HAS_PIL = True
+except ImportError:
+    Image = None
+    HAS_PIL = False
+
 st.set_page_config(page_title="Ruang Chat Teman", page_icon="💬", layout="centered")
 
 # ==========================================
 # ATUR KODE LOGIN, NAMA PENGGUNA & ADMIN
 # ==========================================
 LOGIN_USERS = {
-    "321": "Lian",
-    "123": "Tamara",
+    "321": "Rosyid",
+    "123": "Ci um",
 }
 
 ADMIN_USERS = {"Lian"}  # Hanya akun ini yang bisa reset semua chat tanpa konfirmasi
 
 ONLINE_TIMEOUT_SEC = 180
 SESSION_IDLE_TIMEOUT_SEC = 3600  # Otomatis logout setelah 1 jam tidak buka/aktif
-AUTO_REFRESH_SEC = 2
+AUTO_REFRESH_SEC = 5
 MESSAGE_TTL_SEC = 10 * 3600  # Auto delete setelah 10 jam berlalu
 MAX_VISIBLE_CHATS = 10  # Hanya tampilkan 10 chat terakhir di kotak tampilan
-MAX_PHOTO_BYTES = 1_500_000  # ~1.5 MB agar payload JSON tetap ringan
+MAX_COMPRESSED_BYTES = 1_500_000  # ~1.5 MB batas aman setelah kompresi
+MAX_HD_BYTES = 3_500_000  # ~3.5 MB batas ukuran mode HD
 
 DEFAULT_DB = {
     "online_users": {},
@@ -233,12 +242,45 @@ def get_active_users(db: dict) -> list[str]:
     return sorted(set(active))
 
 
-def encode_uploaded_photo(uploaded_file) -> tuple[str | None, str | None]:
+def prepare_photo_payload(uploaded_file, mode: str) -> tuple[str | None, str | None]:
     raw_bytes = uploaded_file.getvalue()
     if not raw_bytes:
         return None, "File foto kosong."
-    if len(raw_bytes) > MAX_PHOTO_BYTES:
-        return None, "Ukuran foto terlalu besar (maksimal 1,5 MB)."
+
+    is_hd = mode == "HD"
+
+    if not is_hd and HAS_PIL and Image is not None:
+        try:
+            with Image.open(io.BytesIO(raw_bytes)) as img:
+                if img.mode in ("RGBA", "LA", "P"):
+                    bg = Image.new("RGB", img.size, (255, 255, 255))
+                    if img.mode == "P":
+                        img = img.convert("RGBA")
+                    bg.paste(img, mask=img.split()[-1] if "A" in img.mode else None)
+                    img = bg
+                elif img.mode != "RGB":
+                    img = img.convert("RGB")
+
+                max_dim = 960
+                if max(img.size) > max_dim:
+                    img.thumbnail((max_dim, max_dim))
+
+                for quality in (68, 55, 42):
+                    buf = io.BytesIO()
+                    img.save(buf, format="JPEG", quality=quality, optimize=True)
+                    comp_bytes = buf.getvalue()
+                    if len(comp_bytes) <= MAX_COMPRESSED_BYTES:
+                        b64_data = base64.b64encode(comp_bytes).decode("utf-8")
+                        return f"data:image/jpeg;base64,{b64_data}", None
+
+                return None, "Foto tetap terlalu besar setelah dikompres. Pilih foto lebih kecil."
+        except Exception:
+            pass
+
+    limit_bytes = MAX_HD_BYTES if is_hd else MAX_COMPRESSED_BYTES
+    limit_label = "3,5 MB (HD)" if is_hd else "1,5 MB (Kompres)"
+    if len(raw_bytes) > limit_bytes:
+        return None, f"Ukuran foto melebihi batas {limit_label}."
 
     mime_type = uploaded_file.type
     if not mime_type:
@@ -503,6 +545,7 @@ with chat_box:
             sender = msg.get("sender", "?")
             text = msg.get("text", "")
             photo_data = msg.get("photo", "")
+            photo_mode = msg.get("photo_mode", "")
             ts = msg.get("timestamp", 0)
             jam = time.strftime("%H:%M", time.localtime(ts)) if ts else ""
             read_by = msg.get("read_by", [])
@@ -512,6 +555,7 @@ with chat_box:
             is_mine = sender == current_user
 
             card_cls = "wa-msg-card wa-msg-mine" if is_mine else "wa-msg-card"
+            mode_tag = f" • {photo_mode}" if photo_data and photo_mode else ""
             status_html = ""
             if others_read:
                 status_html = f'<div class="wa-status">✓✓ Dibaca: {", ".join(others_read)}</div>'
@@ -521,7 +565,7 @@ with chat_box:
             st.markdown(
                 f"""
                 <div class="{card_cls}">
-                    <div class="wa-meta"><b>{sender}</b> • {jam}</div>
+                    <div class="wa-meta"><b>{sender}</b> • {jam}{mode_tag}</div>
                     {f'<div class="wa-text">{text}</div>' if text else ''}
                     {status_html}
                 </div>
@@ -535,7 +579,7 @@ with chat_box:
 
 scroll_chat_to_bottom(scroll_sig)
 
-# --- 4. Emoji Sederhana + Upload Foto + Kotak Pengetikan (Enter = Send) ---
+# --- 4. Emoji Sederhana + Upload Foto (Kompres / HD) + Kotak Pengetikan (Enter = Send) ---
 emojis = ["👍", "😂", "❤️", "🔥", "🙏", "😎", "😅", "🎉"]
 emoji_cols = st.columns(len(emojis))
 for idx, em in enumerate(emojis):
@@ -556,6 +600,12 @@ with st.form("send_chat_form", clear_on_submit=True):
         type=["jpg", "jpeg", "png", "webp"],
         label_visibility="collapsed",
     )
+    kualitas_foto = st.radio(
+        "Kualitas foto",
+        options=["Kompres", "HD"],
+        horizontal=True,
+        index=0,
+    )
     kirim = st.form_submit_button("Send", use_container_width=True)
 
 if kirim:
@@ -564,7 +614,7 @@ if kirim:
     photo_err = None
 
     if foto_baru is not None:
-        photo_uri, photo_err = encode_uploaded_photo(foto_baru)
+        photo_uri, photo_err = prepare_photo_payload(foto_baru, kualitas_foto)
 
     if photo_err:
         st.error(photo_err)
@@ -587,6 +637,7 @@ if kirim:
         }
         if photo_uri:
             new_msg["photo"] = photo_uri
+            new_msg["photo_mode"] = kualitas_foto
 
         msgs_latest.append(new_msg)
         if save_db(db_latest, sha_latest, f"chat from {current_user}"):
