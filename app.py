@@ -18,7 +18,7 @@ except ImportError:
     Image = None
     HAS_PIL = False
 
-st.set_page_config(page_title="Ruang Chat Teman", page_icon="💬", layout="centered")
+st.set_page_config(page_title="Ruang Chat", page_icon="💬", layout="centered")
 
 # ==========================================
 # ATUR KODE LOGIN, NAMA PENGGUNA & ADMIN
@@ -63,46 +63,86 @@ st.markdown(
     """
     <style>
     .block-container {
-        padding-top: 1rem;
-        padding-bottom: 1.5rem;
-        max-width: 680px;
+        padding-top: 0.85rem;
+        padding-bottom: 1.2rem;
+        max-width: 640px;
     }
     html, body, [class*="css"] {
         font-size: 13px;
     }
-    .wa-msg-card {
-        padding: 6px 10px;
+    .wa-topbar {
+        display: flex;
+        justify-content: space-between;
+        align-items: center;
+        padding: 8px 12px;
+        border-radius: 10px;
+        background: rgba(18, 140, 126, 0.16);
+        border: 1px solid rgba(18, 140, 126, 0.25);
+        margin-bottom: 6px;
+    }
+    .wa-topbar-title {
+        font-size: 14px;
+        font-weight: 700;
+        line-height: 1.25;
+    }
+    .wa-topbar-sub {
+        font-size: 11px;
+        opacity: 0.78;
+        margin-top: 2px;
+    }
+    .wa-row-other {
+        display: flex;
+        justify-content: flex-start;
+        margin-bottom: 6px;
+    }
+    .wa-row-mine {
+        display: flex;
+        justify-content: flex-end;
         margin-bottom: 4px;
-        border-radius: 8px;
-        background-color: rgba(128, 128, 128, 0.12);
-        font-size: 13px;
+    }
+    .wa-bubble-other {
+        max-width: 82%;
+        padding: 7px 11px;
+        border-radius: 4px 12px 12px 12px;
+        background: rgba(128, 128, 128, 0.16);
         line-height: 1.38;
     }
-    .wa-msg-mine {
-        background-color: rgba(37, 211, 102, 0.16);
+    .wa-bubble-mine {
+        max-width: 86%;
+        padding: 7px 11px;
+        border-radius: 12px 4px 12px 12px;
+        background: rgba(37, 211, 102, 0.22);
+        border: 1px solid rgba(37, 211, 102, 0.28);
+        line-height: 1.38;
     }
-    .wa-meta {
+    .wa-sender {
         font-size: 11px;
-        opacity: 0.75;
+        font-weight: 600;
+        opacity: 0.82;
         margin-bottom: 2px;
     }
-    .wa-text {
+    .wa-body {
         font-size: 13.5px;
-        word-wrap: break-word;
+        word-break: break-word;
+        white-space: pre-wrap;
     }
-    .wa-status {
+    .wa-foot {
+        display: flex;
+        justify-content: flex-end;
+        align-items: center;
+        gap: 4px;
         font-size: 10.5px;
-        opacity: 0.75;
+        opacity: 0.72;
         margin-top: 3px;
     }
     .wa-new-alert {
         font-size: 12px;
         padding: 5px 9px;
-        border-radius: 6px;
+        border-radius: 8px;
         background-color: rgba(255, 193, 7, 0.22);
         margin-bottom: 6px;
     }
-    /* Paksa baris tombol emoji tetap ke samping di HP maupun desktop */
+    /* Baris tombol emoji tetap ke samping di HP maupun desktop */
     div[data-testid="stHorizontalBlock"]:has(button[key^="emoji_"]) {
         display: flex !important;
         flex-direction: row !important;
@@ -126,7 +166,7 @@ st.markdown(
     button[kind="secondary"], button[kind="primary"] {
         font-size: 12px !important;
         padding: 0.2rem 0.45rem !important;
-        min-height: 1.8rem !important;
+        min-height: 1.75rem !important;
     }
     </style>
     """,
@@ -492,19 +532,20 @@ if st.session_state.user:
         perform_logout(expired_user, "Sesi berakhir otomatis setelah 1 jam tidak aktif.")
         st.rerun()
 
+# --- 1. Halaman Login ---
 if not st.session_state.user:
-    st.markdown("### 🔐 Login Ruang Chat")
+    st.markdown("#### 💬 Masuk Ruang Chat")
     if st.session_state.new_msg_banner:
         st.caption(st.session_state.new_msg_banner)
-    st.caption("Masukkan kode login Anda untuk masuk.")
+    st.caption("Masukkan kode PIN untuk mulai mengobrol.")
 
     with st.form("login_form", clear_on_submit=False):
-        kode_input = st.text_input("Kode Login", type="password", placeholder="Masukkan kode login...").strip()
+        kode_input = st.text_input("Kode PIN", type="password", placeholder="Masukkan kode PIN...").strip()
         masuk = st.form_submit_button("Masuk", use_container_width=True)
 
     if masuk:
         if not kode_input:
-            st.error("Kode login tidak boleh kosong.")
+            st.error("Kode PIN tidak boleh kosong.")
         elif kode_input in LOGIN_USERS:
             nama_user = LOGIN_USERS[kode_input]
             now_login = int(time.time())
@@ -525,9 +566,10 @@ if not st.session_state.user:
             st.session_state.new_msg_banner = None
             st.rerun()
         else:
-            st.error("Kode login salah.")
+            st.error("Kode PIN salah.")
     st.stop()
 
+# --- 2. Ruang Chat ---
 current_user = st.session_state.user
 is_admin = current_user in ADMIN_USERS
 now_ts = int(time.time())
@@ -551,7 +593,7 @@ if newest_id and newest_id != prev_seen_id:
     teks_baru = newest_msg.get("text", "") or ("[Foto]" if newest_msg.get("photo") else "Pesan baru")
     st.session_state.last_seen_msg_id = newest_id
     if sender_baru != current_user:
-        st.session_state.new_msg_banner = f"🔔 Pesan baru dari {sender_baru}: {teks_baru[:60]}"
+        st.session_state.new_msg_banner = f"🔔 {sender_baru}: {teks_baru[:60]}"
         trigger_browser_notification(
             f"Pesan baru dari {sender_baru}",
             teks_baru[:100],
@@ -577,12 +619,24 @@ if sanitized_now or expired_deleted or read_updated:
     db, sha = load_db()
     messages, _ = purge_expired_messages(db)
 
-col_title, col_logout = st.columns([4, 1])
-with col_title:
-    st.markdown(f"**💬 Ruang Chat — {current_user}**")
-    st.caption(f"Max {MAX_VISIBLE_CHATS} chat • Auto-hapus 6 jam • Auto-logout 1 jam • WIB")
-with col_logout:
-    if st.button("Keluar", key="btn_logout"):
+active_users = get_active_users(db)
+status_online = "Online: " + ", ".join(active_users) if active_users else "Offline"
+
+top_l, top_r = st.columns([5.2, 1.3])
+with top_l:
+    st.markdown(
+        f"""
+        <div class="wa-topbar">
+            <div>
+                <div class="wa-topbar-title">💬 {current_user}</div>
+                <div class="wa-topbar-sub">🟢 {status_online} • Hapus otomatis 6j</div>
+            </div>
+        </div>
+        """,
+        unsafe_allow_html=True,
+    )
+with top_r:
+    if st.button("Keluar", key="btn_logout", use_container_width=True):
         perform_logout(current_user)
         st.rerun()
 
@@ -592,22 +646,16 @@ if st.session_state.new_msg_banner:
         unsafe_allow_html=True,
     )
 
-active_users = get_active_users(db)
-if active_users:
-    st.caption("🟢 Aktif: " + ", ".join(active_users))
-else:
-    st.caption("Belum ada pengguna aktif.")
-
-col_ref, col_auto, col_reset = st.columns([1, 2, 1.4])
-with col_ref:
-    if st.button("🔄 Refresh", key="btn_refresh"):
+ctrl1, ctrl2, ctrl3 = st.columns([1.2, 2.2, 1.5])
+with ctrl1:
+    if st.button("🔄 Segar", key="btn_refresh", use_container_width=True):
         st.session_state.new_msg_banner = None
         st.rerun()
-with col_auto:
-    auto_refresh = st.checkbox(f"Auto-refresh {AUTO_REFRESH_SEC}s", value=True, key="chk_auto_refresh")
-with col_reset:
+with ctrl2:
+    auto_refresh = st.checkbox(f"Auto {AUTO_REFRESH_SEC}s", value=True, key="chk_auto_refresh")
+with ctrl3:
     if is_admin:
-        if st.button("🗑️ Reset Chat", use_container_width=True, key="btn_reset_chat"):
+        if st.button("🗑️ Bersihkan", key="btn_reset_chat", use_container_width=True):
             db_reset, sha_reset = load_db()
             db_reset["messages"] = []
             save_db(db_reset, sha_reset, f"reset all chat by {current_user}")
@@ -617,16 +665,15 @@ with col_reset:
             st.session_state.new_msg_banner = None
             st.rerun()
 
-st.divider()
-
+# --- 3. Daftar Chat Ala Bubble WA ---
 visible_messages = messages[-MAX_VISIBLE_CHATS:]
 last_msg_id = visible_messages[-1].get("id", "") if visible_messages else "empty"
 scroll_sig = f"{len(visible_messages)}-{last_msg_id}-{st.session_state.editing_msg_id}"
 
-chat_box = st.container(height=360)
+chat_box = st.container(height=390)
 with chat_box:
     if not visible_messages:
-        st.caption("Belum ada pesan. Kirim pesan atau foto pertama di bawah.")
+        st.caption("Belum ada obrolan. Mulai kirim pesan di bawah.")
     else:
         for msg in visible_messages:
             if not isinstance(msg, dict):
@@ -645,41 +692,42 @@ with chat_box:
             others_read = [r for r in read_by if r != sender]
             is_mine = sender == current_user
 
-            card_cls = "wa-msg-card wa-msg-mine" if is_mine else "wa-msg-card"
-            mode_tag = f" • {photo_mode}" if photo_data and photo_mode else ""
-            edited_tag = " • diedit" if is_edited else ""
-            status_html = ""
-            if others_read:
-                status_html = f'<div class="wa-status">✓✓ Dibaca: {", ".join(others_read)}</div>'
-            elif is_mine:
-                status_html = '<div class="wa-status">✓ Terkirim</div>'
+            mode_tag = f"{photo_mode} • " if photo_data and photo_mode else ""
+            edited_tag = "diedit • " if is_edited else ""
 
-            if is_mine and msg_id:
-                hdr_left, hdr_right = st.columns([9.2, 0.8])
-                with hdr_left:
+            if is_mine:
+                centang = "✓✓ Dibaca" if others_read else "✓ Terkirim"
+                foot_html = f'<div class="wa-foot"><span>{edited_tag}{mode_tag}{jam} WIB</span><span>{centang}</span></div>'
+                body_html = f'<div class="wa-body">{text}</div>' if text else ""
+
+                b_col, m_col = st.columns([9.2, 0.8])
+                with b_col:
                     st.markdown(
                         f"""
-                        <div class="{card_cls}">
-                            <div class="wa-meta"><b>{sender}</b> • {jam} WIB{mode_tag}{edited_tag}</div>
-                            {f'<div class="wa-text">{text}</div>' if text else ''}
-                            {status_html}
+                        <div class="wa-row-mine">
+                            <div class="wa-bubble-mine">
+                                {body_html}
+                                {foot_html}
+                            </div>
                         </div>
                         """,
                         unsafe_allow_html=True,
                     )
-                with hdr_right:
-                    if st.button("⋮", key=f"dots_{msg_id}", help="Menu chat"):
+                    if photo_data:
+                        st.image(photo_data, use_container_width=True)
+                with m_col:
+                    if msg_id and st.button("⋮", key=f"dots_{msg_id}", help="Edit / Hapus"):
                         st.session_state.menu_msg_id = None if st.session_state.menu_msg_id == msg_id else msg_id
                         st.rerun()
 
-                if st.session_state.menu_msg_id == msg_id:
-                    m_col1, m_col2, m_col3 = st.columns([1.1, 1.2, 1.1])
-                    with m_col1:
+                if msg_id and st.session_state.menu_msg_id == msg_id:
+                    opt1, opt2, opt3 = st.columns([1.1, 1.2, 0.9])
+                    with opt1:
                         if st.button("✏️ Edit", key=f"edit_btn_{msg_id}", use_container_width=True):
                             st.session_state.editing_msg_id = msg_id
                             st.session_state.menu_msg_id = None
                             st.rerun()
-                    with m_col2:
+                    with opt2:
                         if st.button("🗑️ Hapus", key=f"del_btn_{msg_id}", use_container_width=True):
                             db_del, sha_del = load_db()
                             purge_expired_messages(db_del, now=int(time.time()))
@@ -693,65 +741,68 @@ with chat_box:
                             if st.session_state.editing_msg_id == msg_id:
                                 st.session_state.editing_msg_id = None
                             st.rerun()
-                    with m_col3:
+                    with opt3:
                         if st.button("✖", key=f"close_menu_{msg_id}", use_container_width=True):
                             st.session_state.menu_msg_id = None
                             st.rerun()
+
+                if msg_id and st.session_state.editing_msg_id == msg_id:
+                    with st.form(f"edit_form_{msg_id}", clear_on_submit=False):
+                        teks_edit = st.text_input(
+                            "Edit pesan",
+                            value=text,
+                            placeholder="Ubah pesan...",
+                            label_visibility="collapsed",
+                            key=f"edit_input_{msg_id}",
+                        )
+                        s_col, c_col = st.columns([1, 1])
+                        with s_col:
+                            do_save_edit = st.form_submit_button("Simpan", use_container_width=True)
+                        with c_col:
+                            do_cancel_edit = st.form_submit_button("Batal", use_container_width=True)
+
+                    if do_save_edit:
+                        teks_bersih = teks_edit.strip()
+                        if teks_bersih or photo_data:
+                            db_ed, sha_ed = load_db()
+                            purge_expired_messages(db_ed, now=int(time.time()))
+                            for m in db_ed.get("messages", []):
+                                if isinstance(m, dict) and m.get("id") == msg_id and m.get("sender") == current_user:
+                                    if m.get("text", "") != teks_bersih:
+                                        m["text"] = teks_bersih
+                                        m["edited"] = True
+                                    break
+                            save_db(db_ed, sha_ed, f"edit msg {msg_id} by {current_user}")
+                        st.session_state.editing_msg_id = None
+                        st.session_state.menu_msg_id = None
+                        st.rerun()
+
+                    if do_cancel_edit:
+                        st.session_state.editing_msg_id = None
+                        st.rerun()
             else:
+                foot_html = f'<div class="wa-foot"><span>{edited_tag}{mode_tag}{jam} WIB</span></div>'
+                body_html = f'<div class="wa-body">{text}</div>' if text else ""
                 st.markdown(
                     f"""
-                    <div class="{card_cls}">
-                        <div class="wa-meta"><b>{sender}</b> • {jam} WIB{mode_tag}{edited_tag}</div>
-                        {f'<div class="wa-text">{text}</div>' if text else ''}
-                        {status_html}
+                    <div class="wa-row-other">
+                        <div class="wa-bubble-other">
+                            <div class="wa-sender">{sender}</div>
+                            {body_html}
+                            {foot_html}
+                        </div>
                     </div>
                     """,
                     unsafe_allow_html=True,
                 )
-
-            if photo_data:
-                st.image(photo_data, use_container_width=True)
-
-            if is_mine and msg_id and st.session_state.editing_msg_id == msg_id:
-                with st.form(f"edit_form_{msg_id}", clear_on_submit=False):
-                    teks_edit = st.text_input(
-                        "Edit pesan",
-                        value=text,
-                        placeholder="Ubah isi pesan...",
-                        label_visibility="collapsed",
-                        key=f"edit_input_{msg_id}",
-                    )
-                    simpan_edit, batal_edit = st.columns([1, 1])
-                    with simpan_edit:
-                        do_save_edit = st.form_submit_button("Simpan", use_container_width=True)
-                    with batal_edit:
-                        do_cancel_edit = st.form_submit_button("Batal", use_container_width=True)
-
-                if do_save_edit:
-                    teks_bersih = teks_edit.strip()
-                    if teks_bersih or photo_data:
-                        db_ed, sha_ed = load_db()
-                        purge_expired_messages(db_ed, now=int(time.time()))
-                        for m in db_ed.get("messages", []):
-                            if isinstance(m, dict) and m.get("id") == msg_id and m.get("sender") == current_user:
-                                if m.get("text", "") != teks_bersih:
-                                    m["text"] = teks_bersih
-                                    m["edited"] = True
-                                break
-                        save_db(db_ed, sha_ed, f"edit msg {msg_id} by {current_user}")
-                    st.session_state.editing_msg_id = None
-                    st.session_state.menu_msg_id = None
-                    st.rerun()
-
-                if do_cancel_edit:
-                    st.session_state.editing_msg_id = None
-                    st.rerun()
+                if photo_data:
+                    st.image(photo_data, use_container_width=True)
 
     st.markdown('<div id="chat-bottom-anchor"></div>', unsafe_allow_html=True)
 
 scroll_chat_to_bottom(scroll_sig)
 
-# Tombol emoji ke samping tanpa navigasi URL agar tidak pernah logout sendiri
+# --- 4. Baris Emoji Ke Samping + Kotak Kirim ---
 emojis = ["👍", "😂", "❤️", "🔥", "🙏", "😎", "😅", "🎉"]
 emoji_cols = st.columns(len(emojis))
 for idx, em in enumerate(emojis):
@@ -766,12 +817,12 @@ with st.form("send_chat_form", clear_on_submit=True):
     pesan_baru = st.text_input(
         "Tulis pesan",
         value=st.session_state.draft_text,
-        placeholder="Ketik pesan lalu tekan Enter atau Send...",
+        placeholder="Ketik pesan lalu tekan Enter...",
         label_visibility="collapsed",
         key="input_pesan_baru",
     )
     foto_baru = st.file_uploader(
-        "Kirim foto (JPG, PNG, WEBP)",
+        "Foto (JPG, PNG, WEBP)",
         type=["jpg", "jpeg", "png", "webp"],
         label_visibility="collapsed",
         key=uploader_widget_key,
@@ -783,10 +834,10 @@ with st.form("send_chat_form", clear_on_submit=True):
         index=0,
         key="radio_kualitas_foto",
     )
-    kirim = st.form_submit_button("Send", use_container_width=True)
+    kirim = st.form_submit_button("Kirim", use_container_width=True)
 
 has_draft_or_file = bool(st.session_state.draft_text.strip()) or (foto_baru is not None)
-if st.button("✖ Tidak Jadi Kirim", key="btn_cancel_draft", use_container_width=True):
+if st.button("✖ Batal", key="btn_cancel_draft", use_container_width=True):
     st.session_state.draft_text = ""
     st.session_state.uploader_key += 1
     st.session_state.last_activity = int(time.time())
